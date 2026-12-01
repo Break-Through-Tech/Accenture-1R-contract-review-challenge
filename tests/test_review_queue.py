@@ -3,10 +3,11 @@ import json
 
 import pytest
 
-from clausetriage.review.queue import build_review_queue, unknown_candidates
+from clausetriage.review.queue import build_review_queue, uncertainty_candidates, unknown_candidates
 from clausetriage.review.schema import QueueCandidate, ReviewQueuePage
 from tests import review_fixtures as fixtures
 from tests.review_fixtures import TEXT_3, verdict
+from tests import test_artifact_store as store_tests
 from tests.test_artifact_store import MODEL_VERSION, TEXT_1
 
 # Bind the shared fixtures under their own names (see tests/test_store_rescoring.py)
@@ -160,3 +161,20 @@ def test_queue_page_serializes_to_json(review_store):
     payload = json.loads(page.model_dump_json())
     assert payload["items"][2]["current_verdicts"][0]["timestamp"] == "2026-11-01T09:00:00Z"
     assert ReviewQueuePage.model_validate(payload) == page
+
+
+# ----- Uncertainty sampling -----
+def test_uncertainty_source_lists_near_misses_closest_first(store, make_pipeline, monkeypatch):
+    """Only probabilities in [threshold - 0.15, threshold) are sampled; the closest to threshold comes first."""
+    monkeypatch.setitem(store_tests.KEYWORDS, "indemnify", ("Uncapped Liability", 0.45))
+    monkeypatch.setitem(store_tests.KEYWORDS, "coverage", ("Insurance", 0.3))
+    store_tests.save_all(store, make_pipeline, store_tests.weights_a())
+    page = build_review_queue(store, MODEL_VERSION, sources=[uncertainty_candidates])
+    assert page.items == []  # 0.3 is too far below 0.5; nothing else is near
+    result = make_pipeline(store_tests.weights_a()).predict_contract("c-3", fixtures.TEXT_3)
+    store.save_inference_result(result, text=fixtures.TEXT_3, model_version=MODEL_VERSION,
+                                thresholds=store_tests.THRESHOLDS, weight_set=store_tests.weights_a())
+    page = build_review_queue(store, MODEL_VERSION, sources=[uncertainty_candidates])
+    assert keys(page) == [("c-3:0", "Uncapped Liability", "pending")]
+    assert (page.items[0].source, page.items[0].reason) == ("uncertainty", "near_threshold")
+    assert build_review_queue(store, MODEL_VERSION, contract_id="c-1", sources=[uncertainty_candidates]).items == []

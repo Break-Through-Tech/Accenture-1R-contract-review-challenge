@@ -6,8 +6,10 @@ Sources (each a function store, model_version, contract_id -> list[QueueCandidat
     unknown_candidates   every Unknown: a prediction above threshold whose evidence could not be grounded
     conflict_candidates  every (chunk, category) whose reviewers disagree under this model version,
                          grounded predictions and missed clauses included (Unknowns are already listed)
-A new source (for example uncertainty sampling, chunks just below threshold) is one more function
-passed in `sources`; when two sources name the same (chunk, category), the first source wins.
+    uncertainty_candidates  uncertainty sampling, opt-in (not in DEFAULT_SOURCES): every (chunk, category)
+                         with probability in [threshold - UNCERTAINTY_MARGIN, threshold), the model's
+                         near misses; ranked by the queue order below, closest to threshold first
+A new source is one more function passed in `sources`; when two sources name the same (chunk, category), the first source wins.
 
 Status comes from feedback given under the same model version (see clausetriage/review/feedback.py):
 pending (no verdict yet), reviewed (every reviewer's current verdict implies the same label) or
@@ -75,6 +77,23 @@ def conflict_candidates(store: ArtifactStore, model_version: str, contract_id: s
             detection=store.get_detection(chunk.chunk_id, resolution.category, model_version),
             reason="reviewer_conflict", reason_text=REASON_TEXT["reviewer_conflict"]))
     return candidates
+
+
+UNCERTAINTY_MARGIN = 0.15
+UNCERTAINTY_TEXT = "The model scored this category just below its threshold, so it is uncertain whether it applies."
+
+
+def uncertainty_candidates(store: ArtifactStore, model_version: str, contract_id: str | None) -> list[QueueCandidate]:
+    """Uncertainty sampling: every probability within UNCERTAINTY_MARGIN below its category threshold."""
+    thresholds = store.get_model_version(model_version).thresholds
+    contract_ids = [contract_id] if contract_id is not None else store.list_run_contract_ids(model_version)
+    return [QueueCandidate(source="uncertainty", contract_id=chunk.contract_id, chunk_id=chunk.chunk_id,
+                           chunk_index=chunk.chunk_index, category=category, probability=probability,
+                           threshold=thresholds[category], detection=None, reason="near_threshold",
+                           reason_text=UNCERTAINTY_TEXT)
+            for cid in contract_ids for chunk in store.get_chunks(cid)
+            for category, probability in store.get_probabilities(chunk.chunk_id, model_version).items()
+            if category in thresholds and thresholds[category] - UNCERTAINTY_MARGIN <= probability < thresholds[category]]
 
 
 DEFAULT_SOURCES: tuple[QueueSource, ...] = (unknown_candidates, conflict_candidates)
