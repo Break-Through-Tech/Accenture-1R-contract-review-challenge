@@ -415,7 +415,7 @@ class ReviewerPage:
         return [(ALL_CONTRACTS, ""), *((display_name(c), c.contract_id) for c in ranking.contracts)]
 
     def queue_view(self, status_label: str, contract_filter: str | None, page_number: float | None,
-                   current_item: str | None) -> tuple:
+                   current_item: str | None, include_uncertain: bool = False) -> tuple:
         """
         One page of the review queue under the filters: counts note, table, item picker (keeping the
         current item if it is still listed, else the first) and the items by id.
@@ -425,7 +425,7 @@ class ReviewerPage:
         try:
             page = self.service.review_queue(contract_id=contract_filter or None,
                                              status=STATUS_FILTERS.get(status_label), offset=(page_number - 1) * size,
-                                             limit=size)
+                                             limit=size, include_uncertain=bool(include_uncertain))
         except ServiceError as error:
             return (f"**Can't show the queue:** {error}", pd.DataFrame(columns=QUEUE_COLUMNS),
                     gr.update(choices=[], value=None), {})
@@ -440,12 +440,13 @@ class ReviewerPage:
         value = current_item if current_item in items else next(iter(items), None)
         return note, queue_table(page), gr.update(choices=item_choices(page), value=value), items
 
-    def review_tab_view(self, status_label, contract_filter, page_number, current_item) -> tuple:
+    def review_tab_view(self, status_label, contract_filter, page_number, current_item,
+                        include_uncertain=False) -> tuple:
         """Opening the Review tab: refreshed contract filter choices, then the queue."""
         choices = self.contract_filter_choices()
         contract_filter = contract_filter if contract_filter in {value for _, value in choices} else ""
         return (gr.update(choices=choices, value=contract_filter),
-                *self.queue_view(status_label, contract_filter, page_number, current_item))
+                *self.queue_view(status_label, contract_filter, page_number, current_item, include_uncertain))
 
     def pick_queue_row(self, evt: gr.SelectData) -> str | Any:
         """The item id of the clicked queue row (its last column)."""
@@ -463,7 +464,8 @@ class ReviewerPage:
                 *(gr.update(visible=verdict in item.allowed_verdicts) for verdict in VERDICTS))
 
     def item_verdict(self, verdict: str, item_id: str | None, items: dict | None, reviewer: str | None,
-                     note: str | None, status_label: str, contract_filter: str | None, page_number) -> tuple:
+                     note: str | None, status_label: str, contract_filter: str | None, page_number,
+                     include_uncertain: bool = False) -> tuple:
         """
         Record a verdict on the picked queue item, then re-read the queue. Returns the message, the
         queue outputs (see queue_view) and the note box (cleared once recorded).
@@ -476,7 +478,7 @@ class ReviewerPage:
             recorded, message = self._record(
                 verdict, item.chunk_id, item.category, reviewer, note,
                 f"in passage {item.chunk_index} of {item.source_name or item.contract_id}", item.model_version)
-        queue = self.queue_view(status_label, contract_filter, page_number, item_id)
+        queue = self.queue_view(status_label, contract_filter, page_number, item_id, include_uncertain)
         return (message, *queue, "" if recorded else note)
 
     def accept_item(self, *args) -> tuple:
@@ -610,6 +612,8 @@ def build_reviewer_app(service: ClauseTriageService, run_job: Callable[[str], An
                     contract_filter = gr.Dropdown(label="Contract", choices=[(ALL_CONTRACTS, "")], value="", scale=2)
                     page_number = gr.Number(label="Page", value=1, precision=0, minimum=1, scale=1)
                     refresh = gr.Button("Refresh", scale=1)
+                include_uncertain = gr.Checkbox(label="Include near misses (model scored just below threshold)",
+                                                value=False)
                 queue_note = gr.Markdown()
                 queue = gr.Dataframe(headers=QUEUE_COLUMNS, label="Review queue (click a row to open it)",
                                      interactive=False, wrap=True, max_height=360)
@@ -637,11 +641,12 @@ def build_reviewer_app(service: ClauseTriageService, run_job: Callable[[str], An
                           new_id, description, changes]
         weight_inputs = [version, new_id, reviewer, description, *signals, medium, high, default_severity, top_k,
                          max_weight, severities]
-        queue_inputs = [status_filter, contract_filter, page_number, item]
+        queue_inputs = [status_filter, contract_filter, page_number, item, include_uncertain]
         queue_outputs = [queue_note, queue, item, items]
         item_inputs = [item, items, search]
         item_outputs = [item_note, passage, accept_item, reject_item, missing_item]
-        verdict_inputs = [item, items, reviewer, verdict_note, status_filter, contract_filter, page_number]
+        verdict_inputs = [item, items, reviewer, verdict_note, status_filter, contract_filter, page_number,
+                          include_uncertain]
 
         def show_version(event):
             """Chain the refresh of everything that depends on the weight version shown after event."""
@@ -674,7 +679,7 @@ def build_reviewer_app(service: ClauseTriageService, run_job: Callable[[str], An
 
         review_tab.select(page.review_tab_view, queue_inputs, [contract_filter, *queue_outputs]).then(
             page.item_view, item_inputs, item_outputs)
-        for control in (status_filter, contract_filter, page_number):
+        for control in (status_filter, contract_filter, page_number, include_uncertain):
             control.change(page.queue_view, queue_inputs, queue_outputs).then(page.item_view, item_inputs, item_outputs)
         refresh.click(page.queue_view, queue_inputs, queue_outputs, api_name="review_queue").then(
             page.item_view, item_inputs, item_outputs)
