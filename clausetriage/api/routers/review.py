@@ -27,13 +27,15 @@ def review_queue(service: ServiceDep, contract_id: ContractFilter = None,
                  status: Annotated[ReviewStatus | None, Query(description="pending, reviewed or conflict")] = None,
                  offset: Annotated[int, Query(ge=0)] = 0,
                  limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 50,
-                 model_version: ModelVersion = None) -> ReviewQueuePage:
+                 model_version: ModelVersion = None,
+                 include_uncertain: Annotated[bool, Query(description="Also list near misses (uncertainty sampling)")] = False,
+                 ) -> ReviewQueuePage:
     """
     One page of the review queue: Unknown predictions (no quote could be grounded) and reviewer
     conflicts, each with its chunk text, pages, reason, allowed verdicts and review status.
     Conflicts first, then pending, then reviewed; highest probability first within each.
     """
-    return service.review_queue(contract_id, status, offset, limit, model_version)
+    return service.review_queue(contract_id, status, offset, limit, model_version, include_uncertain)
 
 
 @router.post("/feedback", status_code=201, response_model=FeedbackRecord)

@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from scripts.load_dataset_contracts import load_contracts
 from clausetriage.api.app import create_app
-from clausetriage.api.service import INTERNAL_ERROR
+from clausetriage.api.service import INTERNAL_ERROR, ServiceError
 from clausetriage.labels.loader import Contract
 from clausetriage.store import tables
 from clausetriage.ui.reviewer import ReviewerPage, build_reviewer_app
@@ -438,3 +438,17 @@ def test_build_reviewer_app_mounts_and_serves_the_page(service, monkeypatch):
     with TestClient(create_app(service)) as client:
         page = client.get("/ui/")
         assert page.status_code == 200 and "ClauseTriage reviewer" in page.text
+
+
+def test_queue_view_include_uncertain_passes_through(monkeypatch):
+    """The near-miss checkbox reaches the service; unchecked is the default."""
+    calls = []
+
+    class Spy:
+        def review_queue(self, **kwargs):
+            calls.append(kwargs["include_uncertain"])
+            raise ServiceError("stop")
+    page = ReviewerPage(Spy(), run_job=lambda _: None)
+    page.queue_view("All", "", 1, None)
+    page.queue_view("All", "", 1, None, True)
+    assert calls == [False, True]

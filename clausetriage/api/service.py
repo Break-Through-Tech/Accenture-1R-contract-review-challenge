@@ -45,7 +45,8 @@ from clausetriage.register.export import build_register
 from clausetriage.register.schema import ContractRegister
 from clausetriage.review.feedback import list_resolutions as resolve_stored_feedback
 from clausetriage.review.feedback import submit_feedback as record_feedback
-from clausetriage.review.queue import MAX_PAGE_SIZE, STATUS_ORDER, build_review_queue
+from clausetriage.review.queue import (DEFAULT_SOURCES, MAX_PAGE_SIZE, STATUS_ORDER, build_review_queue,
+                                       uncertainty_candidates)
 from clausetriage.review.schema import FeedbackSubmission, Resolution, ResolutionStatus, ReviewQueuePage, ReviewStatus
 from clausetriage.risk.contract import ContractScore
 from clausetriage.risk.schema import WeightSet
@@ -481,11 +482,13 @@ class ClauseTriageService:
             raise NotFoundError(f"No stored contract {contract_id!r}.") from error
 
     def review_queue(self, contract_id: str | None = None, status: ReviewStatus | None = None, offset: int = 0,
-                     limit: int = 50, model_version: str | None = None) -> ReviewQueuePage:
+                     limit: int = 50, model_version: str | None = None,
+                     include_uncertain: bool = False) -> ReviewQueuePage:
         """
         One page of the review queue (clausetriage.review.queue.build_review_queue): Unknown predictions and
         reviewer conflicts under the model version (default: the server's), optionally for one
-        contract and one status. An empty page while nothing is scored under the model version.
+        contract and one status; include_uncertain adds the opt-in near misses (uncertainty sampling). An empty
+        page while nothing is scored under the model version.
         NotFoundError for an unknown contract or model version; InvalidInputError for a status
         other than pending/reviewed/conflict, a negative offset or a limit outside 1..MAX_PAGE_SIZE.
         """
@@ -500,7 +503,8 @@ class ClauseTriageService:
             return ReviewQueuePage(model_version=model_version, contract_id=contract_id, status=status, offset=offset,
                                    limit=limit, total=0, status_counts=dict.fromkeys(STATUS_ORDER, 0), items=[])
         return build_review_queue(self.store, model_version, contract_id=contract_id, status=status, offset=offset,
-                                  limit=limit)
+                                  limit=limit, sources=(*DEFAULT_SOURCES, uncertainty_candidates) if include_uncertain
+                                  else DEFAULT_SOURCES)
 
     def submit_feedback(self, request: FeedbackRequest | Mapping[str, Any]) -> FeedbackRecord:
         """
