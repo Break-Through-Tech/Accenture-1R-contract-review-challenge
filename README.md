@@ -53,9 +53,10 @@ AutoModel.from_pretrained(TOKENIZER_NAME, revision=TOKENIZER_REVISION, cache_dir
 PY
 ```
 
-Run the tests and reproduce the word/character TF-IDF comparison:
+Run the tests (the same command CI runs, plus Ruff lint; see [`docs/development.md`](docs/development.md)) and reproduce the word/character TF-IDF comparison:
 
 ```bash
+python .github/scripts/prefetch_hf_assets.py      # tokenizer files only, needed once by the tests
 HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false .venv/bin/python -m pytest
 HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false .venv/bin/python -m scripts.evaluate_word_char_tfidf
 ```
@@ -102,6 +103,21 @@ docker compose up --build        # then open http://127.0.0.1:8000/ui/ (API docs
 
 The image has no PyTorch and holds the model and the tokenizer, so it starts without network access. The port is published on 127.0.0.1 only, because the API has no authentication, and the database is kept in a Docker volume across restarts. See [`docs/docker.md`](docs/docker.md) for how the model gets into the image, loading the CUAD development contracts, and removing everything again.
 
+## What is in the repository
+
+| Part | Where | What it does |
+|---|---|---|
+| Pipeline | `clausetriage/pipeline.py`, `chunking/`, `ingest/`, `inference.py` | CUAD or uploaded text (PDF, Word, text) to chunks to per-category probabilities at calibrated thresholds. |
+| Evidence and risk | `evidence/`, `risk/` | Rule-based evidence quotes and 4-signal Low/Medium/High scoring. Weight sets `default_weights_v1.json` (placeholder) and `default_weights_v2.json` (`v2-team-proposed`, the default; see [risk weights](docs/risk-weights-v2.md)). |
+| Clause register | `register/` | Per-contract register as CSV or JSON ([columns](docs/clause-register.md)); `python -m scripts.export_registers` writes them for the CUAD validation contracts. |
+| Model registry and store | `registry/`, `store/` | Model bundle (`.joblib` with thresholds), optional local MLflow registry, and a SQLite artifact store for contracts, scores, weight versions and feedback ([docs](docs/model-registry-and-artifact-store.md)). |
+| API and reviewer page | `api/`, `ui/` | FastAPI app (`python -m clausetriage.api`): contract upload/text, jobs, rankings, details, `register.csv` and `register.json` per contract, weight versions and preview, `/review/queue`, `/feedback`, `/health`, `/models` ([endpoints](docs/api.md)). The quick demo is `python -m clausetriage.ui.app`. |
+| Review queue | `review/` | Items needing a human: Unknown predictions (no quote could be grounded) and reviewer conflicts, in a stable order ([docs](docs/feedback-review-queue.md)). An `uncertainty_candidates` source (near-threshold misses) exists but is opt-in: it is not in `DEFAULT_SOURCES` and the API does not enable it. `python -m scripts.export_feedback` exports verdicts. |
+| Models | `models/naive/`, `models/encoder/`, `configs/` | TF-IDF baselines and the neural experiments. `python -m clausetriage.train --model encoder` fine-tunes the encoder from `configs/encoder.yaml` (override with `--config`); `--model tfidf` only fits the TF-IDF baseline and neither saves nor evaluates it. |
+| Scripts | `scripts/` | Evaluation and experiment drivers (`python -m scripts.<name>`). |
+| Docker | `Dockerfile`, `compose.yaml` | Reviewer page and API without PyTorch ([docs](docs/docker.md)). |
+| Tests and CI | `tests/`, `.github/workflows/ci.yml` | Ruff and pytest (Linux, Python 3.12, CPU torch) on every pull request and push to `main` ([docs](docs/development.md)). |
+
 ## Project Overview
 
 This Break Through Tech AI Studio project, hosted by Accenture, explores multi-label contract-clause detection across CUAD's 41 categories, with evidence spans grounded in the original contract text. The research compares sparse text-classification baselines with retrieval, graph, contrastive, set-prediction, and long-context neural approaches. A separate rule-based risk-scoring prototype explores how detected clauses might be prioritized; its signal definitions and weights are not approved risk policy.
@@ -146,13 +162,7 @@ Both headline results are consistent with development under the registered readi
 
 A five-seed follow-up found the reranker improves mean macro-F1 by 0.016 and wins four of five splits, but mean macro-AUPR is 0.006 lower and all per-seed paired contract-bootstrap intervals include zero. It is not established as a robust improvement. A TF-IDF plus reranker score-fusion prototype scored higher on both macro metrics across the same five splits, but those evaluation splits had already been inspected and the fusion remains exploratory. Do not promote it without an untouched approved holdout. A fine-tuned DistilRoBERTa encoder, trained on the same five splits, lost to the TF-IDF control on every split (macro-F1 lower by 0.063 to 0.082; see the [encoder comparison](results/encoder_vs_tfidf/vs_word_char_tfidf/summary.md)), mostly on categories with few examples. The other neural candidates did not outperform the TF-IDF control in these screening runs. These results are research comparisons, not evidence of production readiness or legal-review impact. Detailed metrics, protocol, and caveats are in each linked experiment report under [`results/`](results/) and its guide in [`docs/`](docs/).
 
-### Chunking research
-
-Earlier chunk-boundary and token-budget experiments are summarized in the [chunking experiments guide](docs/chunking-experiments.md), with detailed results under `results/token_chunking_*`. The measurements describe annotated-span containment and token-budget behavior, not classifier quality. The heading below is retained as a redirect target for an older PR link.
-
-### PR #48 comparison on the saved development split
-
-See the [chunking experiments guide](docs/chunking-experiments.md) for the archived comparison and reproduction details.
+Chunk-boundary and token-budget experiments (annotated-span containment, not classifier quality) are in the [chunking experiments guide](docs/chunking-experiments.md).
 
 ## Next Steps
 
