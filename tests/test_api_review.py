@@ -187,3 +187,18 @@ def test_server_entry_point_includes_the_review_router(service, monkeypatch):
     server.main(["--no-ui"])
     with TestClient(served["app"]) as client:
         assert client.get("/review/queue").status_code == 200
+
+
+def test_queue_include_uncertain_is_opt_in(client, ids, monkeypatch):
+    """include_uncertain adds uncertainty-sampled items; the default queue is unchanged."""
+    seen = []
+
+    def fake(store, model_version, contract_id):
+        seen.append(1)
+        return []
+    import clausetriage.api.service as service_module
+    monkeypatch.setattr(service_module, "uncertainty_candidates", fake)
+    default = client.get("/review/queue").json()
+    assert not seen
+    assert client.get("/review/queue", params={"include_uncertain": "true"}).json()["total"] == default["total"]
+    assert seen
